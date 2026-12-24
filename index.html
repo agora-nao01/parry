@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parry Loop</title>
+  <script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+</head>
+<body style="margin:0">
+  <a-scene
+    background="color: #10101e"
+    vr-mode-ui="enabled: true"
+    renderer="antialias: true">
+
+    <a-entity id="rig" position="0 0 0">
+      <a-camera id="head" position="0 1.6 0"
+        wasd-controls="enabled: false"
+        look-controls="pointerLockEnabled: false">
+        <a-entity id="hud" position="0 0.23 -1"
+          text="value: Parry Loop; align: center; width: 1.4; color: #ffffff">
+        </a-entity>
+        <a-entity id="message" position="0 -0.05 -1"
+          text="value: Entre no VR ou clique para jogar; align: center; width: 1.1; color: #76eaff">
+        </a-entity>
+      </a-camera>
+
+      <a-entity id="left" oculus-touch-controls="hand: left"></a-entity>
+      <a-entity id="right" oculus-touch-controls="hand: right">
+        <a-sphere id="paddle" position="0 0 -0.08"
+          radius="0.13" color="#64f5ff"
+          material="emissive: #168c9b; opacity: 0.75">
+        </a-sphere>
+      </a-entity>
+    </a-entity>
+
+    <a-plane rotation="-90 0 0" width="40" height="40"
+      color="#17172a"></a-plane>
+
+    <a-entity id="grid"></a-entity>
+
+    <a-ring position="0 0.012 0" rotation="-90 0 0"
+      radius-inner="0.7" radius-outer="0.73"
+      material="color: #36d9ff; emissive: #12687a">
+    </a-ring>
+
+    <a-box position="0 2 -10" width="20" height="4" depth="0.1"
+      color="#25213b"></a-box>
+
+    <a-entity id="ball" visible="false">
+      <a-sphere radius="0.16" color="#ff526b"
+        material="emissive: #e32845"></a-sphere>
+      <a-sphere radius="0.23"
+        material="color: #ff526b; transparent: true; opacity: 0.18">
+      </a-sphere>
+    </a-entity>
+
+    <a-entity light="type: ambient; intensity: 0.8"></a-entity>
+    <a-entity light="type: directional; intensity: 0.7"
+      position="2 5 3"></a-entity>
+  </a-scene>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const scene = document.querySelector("a-scene");
+    const V = (x = 0, y = 0, z = 0) =>
+      new THREE.Vector3(x, y, z);
+
+    const config = {
+      initialSpeed: 2.5,
+      speedGain: 0.35,
+      maxSpeed: 9,
+      parryRadius: 0.30,
+      headRadius: 0.20,
+      returnDelay: 0.65,
+      distance: 6
+    };
+
+    let playing = false;
+    let active = false;
+    let returning = false;
+    let score = 0;
+    let best = 0;
+    let speed = config.initialSpeed;
+    let delay = 0;
+    let audio;
+    let desktopParry = 0;
+
+    const ballPos = V();
+    const velocity = V();
+    const headPos = V();
+    const paddlePos = V();
+    const forward = V();
+
+    function worldPos(id, target) {
+      $(id).object3D.getWorldPosition(target);
+      return target;
+    }
+
+    function label(id, value) {
+      $(id).setAttribute("text", "value", value);
+    }
+
+    function tone(hz, duration = 0.12) {
+      try {
+        audio ||= new AudioContext();
+        if (audio.state === "suspended") audio.resume();
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+        const now = audio.currentTime;
+        osc.type = "sine";
+        osc.frequency.value = hz;
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+        osc.connect(gain);
+        gain.connect(audio.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+      } catch (_) {}
+    }
+
+    function updateHUD() {
+      label("hud", `PARRY LOOP  |  ${score}  |  Recorde: ${best}`);
+    }
+
+    function placeBall() {
+      $("ball").object3D.position.copy(ballPos);
+    }
+
+    function spawn() {
+      worldPos("head", headPos);
+      $("head").object3D.getWorldDirection(forward);
+      // A câmera olha para -Z; getWorldDirection aponta para +Z.
+      forward.multiplyScalar(-1);
+      forward.y = 0;
+      if (forward.lengthSq() < 0.01) forward.set(0, 0, -1);
+      forward.normalize();
+
+      ballPos.copy(headPos).addScaledVector(forward, config.distance);
+      ballPos.y = headPos.y - 0.15;
+      velocity.copy(headPos).sub(ballPos).normalize().multiplyScalar(speed);
+      placeBall();
+      $("ball").setAttribute("visible", true);
+      active = true;
+      returning = false;
+      label("message", "");
+    }
+
+    function start() {
+      score = 0;
+      speed = config.initialSpeed;
+      playing = true;
+      desktopParry = 0;
+      updateHUD();
+      tone(440);
+      spawn();
+    }
+
+    function lose() {
+      playing = false;
+      active = false;
+      $("ball").setAttribute("visible", false);
+      label("message", `Fim da rodada! Pontos: ${score}\nAperte o gatilho para reiniciar`);
+      tone(160, 0.35);
+    }
+
+    function parry() {
+      if (!playing || !active || returning) return;
+      score++;
+      best = Math.max(best, score);
+      speed = Math.min(config.maxSpeed, speed + config.speedGain);
+      returning = true;
+      active = false;
+      delay = config.returnDelay;
+      $("ball").setAttribute("visible", false);
+      updateHUD();
+      label("message", "PARRY!");
+      tone(740 + Math.min(score, 15) * 20);
+      const pad = $("right").components["tracked-controls"];
+      if (pad?.controller?.gamepad?.hapticActuators?.[0]) {
+        pad.controller.gamepad.hapticActuators[0].pulse(0.35, 70);
+      }
+    }
+
+    function trigger() {
+      if (!playing) {
+        start();
+      } else if (!scene.is("vr-mode")) {
+        desktopParry = performance.now();
+      }
+    }
+
+    scene.addEventListener("enter-vr", () => start());
+    scene.addEventListener("exit-vr", () => {
+      playing = false;
+      active = false;
+      returning = false;
+      $("ball").setAttribute("visible", false);
+      label("message", "Clique para jogar");
+    });
+
+    $("right").addEventListener("triggerdown", trigger);
+    $("left").addEventListener("triggerdown", () => {
+      if (!playing) start();
+    });
+    window.addEventListener("click", () => {
+      if (!scene.is("vr-mode")) trigger();
+    });
+    window.addEventListener("keydown", e => {
+      if (e.code === "Space" && !scene.is("vr-mode")) {
+        e.preventDefault();
+        trigger();
+      }
+    });
+
+    AFRAME.registerComponent("game-loop", {
+      tick(time, delta) {
+        if (!playing) return;
+        const dt = Math.min(delta / 1000, 0.05);
+
+        if (returning) {
+          delay -= dt;
+          if (delay <= 0) spawn();
+          return;
+        }
+
+        if (!active) return;
+
+        worldPos("head", headPos);
+        const previous = ballPos.clone();
+        ballPos.addScaledVector(velocity, dt);
+        placeBall();
+
+        if (scene.is("vr-mode")) {
+          worldPos("paddle", paddlePos);
+          if (ballPos.distanceTo(paddlePos) < config.parryRadius) {
+            parry();
+            return;
+          }
+        } else {
+          const distance = ballPos.distanceTo(headPos);
+          if (performance.now() - desktopParry < 120 &&
+              distance < 0.85) {
+            parry();
+            return;
+          }
+        }
+
+        // Verifica o segmento percorrido para evitar atravessar a cabeça.
+        const segment = ballPos.clone().sub(previous);
+        const t = THREE.MathUtils.clamp(
+          headPos.clone().sub(previous).dot(segment) /
+          Math.max(segment.lengthSq(), 0.000001), 0, 1
+        );
+        const closest = previous.clone().addScaledVector(segment, t);
+        if (closest.distanceTo(headPos) < config.headRadius ||
+            ballPos.distanceTo(headPos) > config.distance + 2) {
+          lose();
+        }
+      }
+    });
+
+    scene.addEventListener("loaded", () => {
+      const grid = $("grid");
+      for (let i = -10; i <= 10; i++) {
+        for (let axis = 0; axis < 2; axis++) {
+          const line = document.createElement("a-box");
+          line.setAttribute("position",
+            axis ? `0 0.004 ${i}` : `${i} 0.004 0`);
+          line.setAttribute("width", axis ? 20 : 0.012);
+          line.setAttribute("height", 0.005);
+          line.setAttribute("depth", axis ? 0.012 : 20);
+          line.setAttribute("color", "#34304e");
+          grid.appendChild(line);
+        }
+      }
+      scene.setAttribute("game-loop", "");
+      updateHUD();
+    });
+  </script>
+</body>
+</html>
